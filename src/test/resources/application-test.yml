@@ -1,0 +1,28 @@
+# Chapter 9B integration test profile only -- selected via @ActiveProfiles("test") in
+# ReasoningControllerIT. Gives the full Spring context a real (in-memory) datasource to boot
+# against instead of the MySQL instance application-dev.yml expects, so the integration test
+# doesn't require a live database to run. Does not affect the "dev"/"prod" profiles used by
+# `mvn spring-boot:run` or production deploys.
+spring:
+  datasource:
+    url: jdbc:h2:mem:reasoning_it;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    # Flyway's MySQL-specific baseline migration (ENGINE=InnoDB, utf8mb4
+    # collations, etc.) isn't meant to run against H2. This profile keeps
+    # using Hibernate create-drop against in-memory H2, same as before
+    # Flyway was introduced.
+    enabled: false
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+  sql:
+    init:
+      mode: never
+
+logging:
+  level:
+    com.smart.tutor: INFO
