@@ -15,6 +15,7 @@ import com.smart.tutor.repository.StudentLearningProfileRepository;
 import com.smart.tutor.repository.TutoringSessionRepository;
 import com.smart.tutor.service.KnowledgeGraphService;
 import com.smart.tutor.service.explainability.ExplainabilityService;
+import com.smart.tutor.service.feature.FeatureSchema;
 import com.smart.tutor.service.memory.MemoryManager;
 import com.smart.tutor.service.timeline.TimelineService;
 import org.springframework.stereotype.Service;
@@ -137,11 +138,16 @@ public class DecisionContextBuilder {
         return records.isEmpty() ? null : records.get(0);
     }
 
-    /** Most recent Feature Store row for the session if there is one, else for the student overall. */
+    /** Most recent Feature Store row for the session if there is one, else for the student overall.
+     * Scoped to {@code FeatureSchema.SCHEMA_VERSION} -- see FeatureStoreRepository's javadoc on why
+     * an unscoped "latest row" lookup can return a row from an unrelated writer (adaptation's
+     * FeatureStoreUpdater) with a completely different, incompatible schema. */
     private Map<String, Double> latestFeatureSummary(Long studentId, Long sessionId) {
         List<FeatureStore> rows = sessionId != null
-                ? featureStoreRepository.findBySessionIdOrderByCreatedAtAsc(sessionId)
-                : featureStoreRepository.findByStudentIdOrderByCreatedAtAsc(studentId);
+                ? featureStoreRepository.findBySessionIdAndFeatureVersionOrderByCreatedAtAsc(
+                        sessionId, FeatureSchema.SCHEMA_VERSION)
+                : featureStoreRepository.findByStudentIdAndFeatureVersionOrderByCreatedAtAsc(
+                        studentId, FeatureSchema.SCHEMA_VERSION);
         if (rows.isEmpty()) return Map.of();
         FeatureStore latest = rows.get(rows.size() - 1);
         return featureStoreMapper.deserialize(latest.getFeatureVectorJson());

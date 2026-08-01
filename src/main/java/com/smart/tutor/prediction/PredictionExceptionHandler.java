@@ -7,17 +7,28 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /**
- * Scoped error handling for the prediction module only ({@code basePackages =
- * "com.smart.tutor.prediction"}), following the same per-module pattern as every other
- * {@code @RestControllerAdvice} in this codebase (see e.g. {@code FrontendGlobalExceptionHandler}).
+ * Error handling for {@link PredictionClient.PredictionClientException}, wherever it's thrown
+ * from.
  *
- * Before this existed, a {@link PredictionClient.PredictionClientException} -- thrown after
- * PredictionClient's own timeout+retry logic gives up, or immediately on a 4xx from ml-engine --
- * propagated uncaught out of {@link PredictionController}. Spring's default error handling then
- * returned a bare 500 with no message (this project sets no {@code server.error.include-message},
- * which defaults to {@code never}), giving the frontend's error-normalization layer
- * (api/errors/errorFactory.ts) nothing to show beyond a generic "request failed" -- and giving an
- * ml-engine-down outage the same HTTP status as an actual server bug.
+ * This used to be scoped with {@code @RestControllerAdvice(basePackages =
+ * "com.smart.tutor.prediction")}, on the assumption that only {@link PredictionController} (which
+ * lives in that package) could ever let this exception escape. That assumption stopped being true
+ * once {@code DecisionContextController} (package {@code com.smart.tutor.controller}) started
+ * calling {@code PredictionService.predict()} directly to build a fresh {@code PredictionResponse}
+ * before assembling a decision context. {@code basePackages} on a {@code @RestControllerAdvice}
+ * scopes by the *handling controller's* package, not by where the exception type is defined or
+ * thrown -- so a {@link PredictionClient.PredictionClientException} raised while
+ * {@code DecisionContextController#build} was running (e.g. ml-engine rejecting a request with a
+ * 400 for a missing feature) fell through this advice entirely and hit Spring's default error
+ * handling instead: a bare 500 with no body (this project sets no
+ * {@code server.error.include-message}, which defaults to {@code never}). That is exactly the
+ * "500 Internal Server Error" symptom seen on {@code POST /api/v1/decision/context/build} --
+ * this class was already handling the right exception, it just wasn't wired to catch it there.
+ *
+ * Handling by exception type rather than by caller package is the correct scope here: any
+ * controller that (transitively) calls {@code PredictionService} should get the same translated
+ * response, since the failure mode (ml-engine rejected the request, or ml-engine is unreachable)
+ * doesn't depend on which endpoint happened to trigger it.
  *
  * This distinguishes the two cases using the exception's cause (populated by PredictionClient,
  * never discarded):
@@ -26,7 +37,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * - timeout, network failure, or 5xx surviving PredictionClient's retries -> 503 Service
  *   Unavailable: the upstream is temporarily unreachable/unhealthy, worth a client-side retry.
  */
-@RestControllerAdvice(basePackages = "com.smart.tutor.prediction")
+@RestControllerAdvice
 public class PredictionExceptionHandler {
 
     @ExceptionHandler(PredictionClient.PredictionClientException.class)

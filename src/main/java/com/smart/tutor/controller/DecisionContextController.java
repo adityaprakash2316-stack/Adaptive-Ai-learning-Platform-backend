@@ -21,6 +21,7 @@ import com.smart.tutor.model.FeatureStore;
 import com.smart.tutor.prediction.PredictionResponse;
 import com.smart.tutor.prediction.PredictionService;
 import com.smart.tutor.repository.FeatureStoreRepository;
+import com.smart.tutor.service.feature.FeatureSchema;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -214,10 +215,24 @@ public class DecisionContextController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    /**
+     * Reads the student/session's latest row written under
+     * {@code service.feature.FeatureSchema.SCHEMA_VERSION} specifically -- NOT just "the newest
+     * feature_store row for this student/session", since feature_store is also written by
+     * {@code adaptation.FeatureStoreUpdater} under a completely different feature_version
+     * ("adaptation-v1") and an incompatible 5-key schema (overallSessionPerformance,
+     * accuracyValue, ...). Before this filter existed, whichever writer happened to run most
+     * recently decided what got sent to ml-engine here -- when the adaptation module wrote after
+     * the ML pipeline did, this returned a feature map with none of the 11 keys
+     * PredictionValidator actually requires, and every one of them showed up as "missing" even
+     * though the real ML feature vector existed one row earlier.
+     */
     private Map<String, Double> latestFeatureVector(Long studentId, Long sessionId) {
         List<FeatureStore> rows = sessionId != null
-                ? featureStoreRepository.findBySessionIdOrderByCreatedAtAsc(sessionId)
-                : featureStoreRepository.findByStudentIdOrderByCreatedAtAsc(studentId);
+                ? featureStoreRepository.findBySessionIdAndFeatureVersionOrderByCreatedAtAsc(
+                        sessionId, FeatureSchema.SCHEMA_VERSION)
+                : featureStoreRepository.findByStudentIdAndFeatureVersionOrderByCreatedAtAsc(
+                        studentId, FeatureSchema.SCHEMA_VERSION);
         if (rows.isEmpty()) {
             return Map.of();
         }

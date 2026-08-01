@@ -139,11 +139,20 @@
         </dependency>
 
         <!-- Learning Insights Engine: PDF export (InsightExportService). CSV export needs no
-             extra library and is written by hand in the same class. -->
+             extra library and is written by hand in the same class.
+             Also used to READ uploaded PDFs for Learning Planner Mode 3 (DocumentUploadService). -->
         <dependency>
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>3.0.3</version>
+        </dependency>
+
+        <!-- Learning Planner Mode 3 (DocumentUploadService): reads uploaded .pptx/.docx college
+             material the same way pdfbox reads uploaded .pdf material above. -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.2.5</version>
         </dependency>
 
         <!-- Test -->

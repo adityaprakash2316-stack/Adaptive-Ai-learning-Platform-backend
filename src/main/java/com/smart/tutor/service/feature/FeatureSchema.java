@@ -1,6 +1,8 @@
 package com.smart.tutor.service.feature;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -69,5 +71,32 @@ public final class FeatureSchema {
 
     public static boolean isKnownKey(String key) {
         return KEYS.contains(key);
+    }
+
+    /**
+     * Bootstrap/default feature vector for a student with no recorded
+     * behavior yet (Chapter 9A "cold start" hardening).
+     *
+     * Every schema feature sits in a normalized 0.0-1.0 range, so the
+     * neutral midpoint of that range (0.5) is a defensible "we don't
+     * know yet" value for every key at once -- neither penalizing nor
+     * favoring a brand-new student. Callers that need a first
+     * DecisionContext before any StudentBehavior/FeatureStore row
+     * exists (see DecisionContextController#latestFeatureVector) use
+     * this instead of failing the request outright; the moment real
+     * behavior is logged, FeatureExtractorService/FeatureStoreService
+     * take over and this default is never consulted again for that
+     * student.
+     */
+    public static Map<String, Double> neutralVector() {
+        Map<String, Double> defaults = new LinkedHashMap<>();
+        for (FeatureDefinition definition : DEFINITIONS) {
+            defaults.put(definition.name(), midpoint(definition));
+        }
+        return defaults;
+    }
+
+    private static double midpoint(FeatureDefinition definition) {
+        return (definition.min() + definition.max()) / 2.0;
     }
 }
