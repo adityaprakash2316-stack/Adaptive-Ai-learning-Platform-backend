@@ -1,6 +1,8 @@
 package com.smart.tutor.service.agent;
 
 import com.smart.tutor.dto.AiTutorResponse;
+import com.smart.tutor.dto.StudentMemoryContext;
+import com.smart.tutor.model.Concept;
 import com.smart.tutor.service.LlmGateway;
 import com.smart.tutor.service.PromptBuilderService;
 import com.smart.tutor.service.rag.RetrieverService;
@@ -44,5 +46,30 @@ public class HintGeneratorAgent implements AiAgent<HintAgentInput, AiTutorRespon
         }
 
         return llmGateway.getStructuredTutorResponse(systemPrompt, userPrompt);
+    }
+
+    /**
+     * Session opener -- see PromptBuilderService#buildOpenerPrompt's javadoc
+     * for why this exists as its own call instead of reusing run() with an
+     * empty studentMessage: there's no student answer to react to yet, so
+     * this skips isShortcutSeeking/RAG-on-a-message entirely and asks
+     * specifically for a memory-aware opening line.
+     *
+     * Fallback is the exact opener TutoringService#startSession used before
+     * this existed (plain "Let's think about X..." with no memory callback),
+     * so an LLM failure here degrades to today's known-good behavior rather
+     * than breaking session start.
+     */
+    public AiTutorResponse generateOpener(Concept concept, StudentMemoryContext memory) {
+        String systemPrompt = promptBuilder.buildSystemPrompt();
+        String userPrompt = promptBuilder.buildOpenerPrompt(concept, memory);
+
+        AiTutorResponse fallback = new AiTutorResponse();
+        fallback.setHint("Let's think about " + concept.getName() + ". "
+                + "What do you already know about it, or what happens first?");
+        fallback.setNextState("ACTIVE");
+        fallback.setConfidence(0.0);
+
+        return llmGateway.getStructuredResponse(systemPrompt, userPrompt, AiTutorResponse.class, fallback);
     }
 }

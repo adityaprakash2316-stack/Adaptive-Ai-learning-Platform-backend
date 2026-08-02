@@ -56,6 +56,44 @@ public class PromptBuilderService {
         return sb.toString();
     }
 
+    /**
+     * Opening message for a brand-new TutoringSession -- previously a fixed
+     * template string built with no LLM call and no memory lookup at all
+     * (see TutoringService#startSession's history). This is the fix for
+     * that: same memory summary buildHintPrompt already injects into every
+     * mid-session turn, now used for the FIRST message too, with an
+     * explicit instruction to proactively surface it (a weak concept, a
+     * recent misconception, the last topic taught) rather than only ever
+     * using it silently to shape tone/examples.
+     */
+    public String buildOpenerPrompt(Concept concept, StudentMemoryContext memory) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(memory.toCompressedPromptSummary()).append("\n");
+        sb.append("Concept for this new session: ").append(concept.getName()).append("\n");
+        sb.append("Description: ").append(concept.getDescription()).append("\n");
+        sb.append(difficultyEngine.instructionFor(memory.getCurrentConceptMastery())).append("\n");
+        sb.append("""
+            This is the very first message of a brand-new tutoring session -- the
+            student hasn't said anything yet. Write a short, warm opening message
+            (the "hint" field) that starts the lesson on the concept above.
+
+            If the student memory above lists a weak concept, a recent
+            misconception, or shows this student has struggled with something
+            clearly related to this concept before, proactively bring it up by
+            name and offer to address it, e.g. "Last time you struggled with X --
+            want to revisit that before we dive into Y?" -- do not wait for the
+            student to bring it up themselves. If nothing in the memory is
+            relevant to this concept, skip that and just ask an inviting opening
+            question about what the student already knows or what happens first.
+
+            Never give the answer away in this opener. Set nextState to ACTIVE
+            and confidence to how well-formed you judge this opening message to
+            be (not a rating of the student, since they haven't said anything
+            yet).
+            """);
+        return sb.toString();
+    }
+
     public String buildVerificationPrompt(Concept concept, TutoringSession session,
                                            StudentMemoryContext memory, String studentAnswer) {
         String[] probes = {

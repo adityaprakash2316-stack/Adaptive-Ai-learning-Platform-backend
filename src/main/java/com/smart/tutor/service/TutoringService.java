@@ -5,6 +5,7 @@ import com.smart.tutor.diagnosis.dto.LearningDiagnosisDTO;
 import com.smart.tutor.dto.AiTutorResponse;
 import com.smart.tutor.dto.CheatingSignal;
 import com.smart.tutor.dto.StudentMemoryContext;
+import com.smart.tutor.dto.TutoringSessionSummary;
 import com.smart.tutor.dto.TutoringTurnResponse;
 import com.smart.tutor.dto.ValidationResult;
 import com.smart.tutor.event.MasteryAchievedEvent;
@@ -34,6 +35,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -137,8 +139,16 @@ public class TutoringService {
         session.setVerificationRound(0);
         sessionRepository.save(session);
 
-        String openingQuestion = "Let's think about " + effectiveConcept.getName() + ". "
-                + "What do you already know about it, or what happens first?";
+        // Was a fixed template with no LLM call and no memory lookup at all
+        // ("Let's think about X. What do you already know..."). Now routes
+        // through the same HintGeneratorAgent every other turn uses, with
+        // the same StudentMemoryContext buildHintPrompt already injects
+        // into ongoing turns -- see PromptBuilderService#buildOpenerPrompt's
+        // javadoc for why this is the fix for memory only ever being used
+        // silently instead of being proactively surfaced to the student.
+        StudentMemoryContext openerMemory = studentContextService.buildContext(studentId, effectiveConcept.getId());
+        AiTutorResponse openerResponse = hintGeneratorAgent.generateOpener(effectiveConcept, openerMemory);
+        String openingQuestion = openerResponse.getHint();
 
         saveMessage(session.getId(), TutoringMessage.Role.AI, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE);
 
@@ -148,6 +158,59 @@ public class TutoringService {
         ensureDecisionContextBuilt(studentId, session.getId());
 
         return toResponse(session, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE, null, null);
+    }
+
+    /**
+     * Every session this student has ever had, newest activity first -- the
+     * "previous conversations" list. Every turn was already being persisted
+     * to TutoringMessage via {@link #saveMessage}/{@link #saveAiMessage};
+     * this just reads it back and joins in the concept name so the
+     * frontend doesn't need a second round trip per row.
+     *
+     * NOTE: relies on {@code sessionRepository.findByStudentId(Long)}. If
+     * that derived-query method doesn't already exist on
+     * TutoringSessionRepository, add it -- it's a standard Spring Data
+     * derived query, no custom implementation needed:
+     * {@code List<TutoringSession> findByStudentId(Long studentId);}
+     */
+    @Transactional(readOnly = true)
+    public List<TutoringSessionSummary> listSessionsForStudent(Long studentId) {
+        List<TutoringSession> sessions = sessionRepository.findByStudentId(studentId);
+
+        return sessions.stream()
+                .map(session -> {
+                    List<TutoringMessage> history = messageRepository
+                            .findBySessionIdOrderByTimestampAsc(session.getId());
+                    TutoringMessage last = history.isEmpty() ? null : history.get(history.size() - 1);
+
+                    String conceptName = conceptRepository.findById(session.getConceptId())
+                            .map(Concept::getName)
+                            .orElse("Unknown topic");
+
+                    return new TutoringSessionSummary(
+                            session.getId(),
+                            session.getConceptId(),
+                            conceptName,
+                            session.getStatus().name(),
+                            last != null ? last.getMessage() : null,
+                            history.size(),
+                            last != null ? last.getTimestamp() : session.getUpdatedAt());
+                })
+                .sorted(Comparator.comparing(TutoringSessionSummary::getUpdatedAt).reversed())
+                .toList();
+    }
+
+    /**
+     * Full transcript for one session, oldest first -- what the frontend
+     * hydrates into the chat window when a student clicks "resume" on a
+     * previous conversation instead of starting a new session.
+     */
+    @Transactional(readOnly = true)
+    public List<TutoringMessage> getSessionMessages(Long sessionId) {
+        if (!sessionRepository.existsById(sessionId)) {
+            throw new IllegalArgumentException("Unknown tutoring session: " + sessionId);
+        }
+        return messageRepository.findBySessionIdOrderByTimestampAsc(sessionId);
     }
 
     /**
