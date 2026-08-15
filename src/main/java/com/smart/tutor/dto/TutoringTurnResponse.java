@@ -15,6 +15,14 @@ public class TutoringTurnResponse {
     private Boolean cheatingFlagged;
     private List<String> cheatingReasons;
 
+    // Optional visual aid attached to this turn -- see
+    // TutoringService#attachVisualAid and ImageLookupService. Null on most
+    // turns; only populated when the LLM asked for one (imageQuery) AND a
+    // usable image was actually found.
+    private String imageUrl;
+    private String imageAlt;
+    private String imageAttributionUrl;
+
     public TutoringTurnResponse() {}
 
     public Long getSessionId() { return sessionId; }
@@ -46,4 +54,13 @@ public class TutoringTurnResponse {
 
     public List<String> getCheatingReasons() { return cheatingReasons; }
     public void setCheatingReasons(List<String> cheatingReasons) { this.cheatingReasons = cheatingReasons; }
+
+    public String getImageUrl() { return imageUrl; }
+    public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
+
+    public String getImageAlt() { return imageAlt; }
+    public void setImageAlt(String imageAlt) { this.imageAlt = imageAlt; }
+
+    public String getImageAttributionUrl() { return imageAttributionUrl; }
+    public void setImageAttributionUrl(String imageAttributionUrl) { this.imageAttributionUrl = imageAttributionUrl; }
 }

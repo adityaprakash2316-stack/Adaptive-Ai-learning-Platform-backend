@@ -20,11 +20,19 @@ public class AiTutorResponse implements ConfidenceAware, ExplainableResponse {
     private String nextState;
     private String misconception;
     private Double confidence;
+    // Optional short visual-search phrase (e.g. "slope of a line graph"), set
+    // by the LLM only when a picture would concretely help this explanation.
+    // Resolved into an actual image by ImageLookupService -- see
+    // TutoringService#attachVisualAid. Null/blank on most turns.
+    private String imageQuery;
 
     public AiTutorResponse() {}
 
     public String getHint() { return hint; }
     public void setHint(String hint) { this.hint = hint; }
+
+    public String getImageQuery() { return imageQuery; }
+    public void setImageQuery(String imageQuery) { this.imageQuery = imageQuery; }
 
     public String getReasoning() { return reasoning; }
     public void setReasoning(String reasoning) { this.reasoning = reasoning; }

@@ -40,6 +40,18 @@ public class TutoringMessage {
     @Column(length = 2000)
     private String misconception;
 
+    // Optional visual aid attached to this AI message -- see
+    // TutoringService#attachVisualAid / ImageLookupService. Persisted so a
+    // resumed session's transcript still shows the image it was sent with.
+    @Column(name = "image_url", length = 1000)
+    private String imageUrl;
+
+    @Column(name = "image_alt", length = 500)
+    private String imageAlt;
+
+    @Column(name = "image_attribution_url", length = 1000)
+    private String imageAttributionUrl;
+
     @Column(nullable = false)
     private LocalDateTime timestamp = LocalDateTime.now();
 
@@ -62,6 +74,15 @@ public class TutoringMessage {
 
     public String getMisconception() { return misconception; }
     public void setMisconception(String misconception) { this.misconception = misconception; }
+
+    public String getImageUrl() { return imageUrl; }
+    public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
+
+    public String getImageAlt() { return imageAlt; }
+    public void setImageAlt(String imageAlt) { this.imageAlt = imageAlt; }
+
+    public String getImageAttributionUrl() { return imageAttributionUrl; }
+    public void setImageAttributionUrl(String imageAttributionUrl) { this.imageAttributionUrl = imageAttributionUrl; }
 
     public LocalDateTime getTimestamp() { return timestamp; }
     public void setTimestamp(LocalDateTime timestamp) { this.timestamp = timestamp; }

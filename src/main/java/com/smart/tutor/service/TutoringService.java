@@ -78,7 +78,8 @@ public class TutoringService {
     private final FeatureExtractorService featureExtractorService;
     private final PredictionService predictionService;
     private final StudentBehaviorRepository studentBehaviorRepository;
-    
+    private final ImageLookupService imageLookupService;
+
 
     public TutoringService(TutoringSessionRepository sessionRepository,
                             TutoringMessageRepository messageRepository,
@@ -99,7 +100,8 @@ public class TutoringService {
                             DecisionContextService decisionContextService,
                             FeatureExtractorService featureExtractorService,
                             PredictionService predictionService,
-                            StudentBehaviorRepository studentBehaviorRepository) {
+                            StudentBehaviorRepository studentBehaviorRepository,
+                            ImageLookupService imageLookupService) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.conceptRepository = conceptRepository;
@@ -120,6 +122,7 @@ public class TutoringService {
         this.featureExtractorService = featureExtractorService;
         this.predictionService = predictionService;
         this.studentBehaviorRepository = studentBehaviorRepository;
+        this.imageLookupService = imageLookupService;
     }
 
     @Transactional
@@ -149,15 +152,18 @@ public class TutoringService {
         StudentMemoryContext openerMemory = studentContextService.buildContext(studentId, effectiveConcept.getId());
         AiTutorResponse openerResponse = hintGeneratorAgent.generateOpener(effectiveConcept, openerMemory);
         String openingQuestion = openerResponse.getHint();
+        ImageLookupService.ImageResult openerImage = attachVisualAid(openerResponse.getImageQuery());
 
-        saveMessage(session.getId(), TutoringMessage.Role.AI, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE);
+        saveMessage(session.getId(), TutoringMessage.Role.AI, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE, openerImage);
 
         memoryService.record(studentId, session.getId(), effectiveConcept.getId(),
                 MemoryEventType.TOPIC_TAUGHT, "Started session on " + effectiveConcept.getName());
 
         ensureDecisionContextBuilt(studentId, session.getId());
 
-        return toResponse(session, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE, null, null);
+        TutoringTurnResponse response = toResponse(session, openingQuestion, TutoringMessage.Intent.NOT_APPLICABLE, null, null);
+        applyImage(response, openerImage);
+        return response;
     }
 
     /**
@@ -309,13 +315,15 @@ public class TutoringService {
         session.setUpdatedAt(LocalDateTime.now());
         sessionRepository.save(session);
 
-        saveAiMessage(session.getId(), aiResponse);
+        ImageLookupService.ImageResult image = attachVisualAid(aiResponse.getImageQuery());
+        saveAiMessage(session.getId(), aiResponse, image);
         recordMistakeIfAny(session, aiResponse.getMisconception());
 
         TutoringTurnResponse response = toResponse(session, aiResponse.getHint(), intent,
                 aiResponse.getMisconception(), aiResponse.getConfidence());
         response.setCheatingFlagged(cheatingSignal.isSuspicious());
         response.setCheatingReasons(cheatingSignal.getReasons());
+        applyImage(response, image);
 
         eventPublisher.publishTurnCompleted(new TurnCompletedEvent(
                 session.getId(), session.getStudentId(), session.getConceptId(),
@@ -371,7 +379,8 @@ public class TutoringService {
         session.setUpdatedAt(LocalDateTime.now());
         sessionRepository.save(session);
 
-        saveAiMessage(session.getId(), aiResponse);
+        ImageLookupService.ImageResult image = attachVisualAid(aiResponse.getImageQuery());
+        saveAiMessage(session.getId(), aiResponse, image);
         recordMistakeIfAny(session, aiResponse.getMisconception());
 
         eventPublisher.publishTurnCompleted(new TurnCompletedEvent(
@@ -380,8 +389,10 @@ public class TutoringService {
                 session.getVerificationRound(), TutoringMessage.Intent.NOT_APPLICABLE.name(),
                 aiResponse.getConfidence(), false, LocalDateTime.now()));
 
-        return toResponse(session, aiResponse.getHint(), TutoringMessage.Intent.NOT_APPLICABLE,
+        TutoringTurnResponse response = toResponse(session, aiResponse.getHint(), TutoringMessage.Intent.NOT_APPLICABLE,
                 aiResponse.getMisconception(), aiResponse.getConfidence());
+        applyImage(response, image);
+        return response;
     }
 
     /**
@@ -512,24 +523,61 @@ public class TutoringService {
     }
 
     private void saveMessage(Long sessionId, TutoringMessage.Role role, String text, TutoringMessage.Intent intent) {
+        saveMessage(sessionId, role, text, intent, null);
+    }
+
+    private void saveMessage(Long sessionId, TutoringMessage.Role role, String text, TutoringMessage.Intent intent,
+                              ImageLookupService.ImageResult image) {
         TutoringMessage msg = new TutoringMessage();
         msg.setSessionId(sessionId);
         msg.setRole(role);
         msg.setMessage(text);
         msg.setIntent(intent);
+        if (image != null) {
+            msg.setImageUrl(image.imageUrl());
+            msg.setImageAlt(image.alt());
+            msg.setImageAttributionUrl(image.attributionUrl());
+        }
         messageRepository.save(msg);
     }
 
     // AI messages also persist any detected misconception, feeding long-term
     // student memory (StudentContextService) for future sessions.
-    private void saveAiMessage(Long sessionId, AiTutorResponse aiResponse) {
+    private void saveAiMessage(Long sessionId, AiTutorResponse aiResponse, ImageLookupService.ImageResult image) {
         TutoringMessage msg = new TutoringMessage();
         msg.setSessionId(sessionId);
         msg.setRole(TutoringMessage.Role.AI);
         msg.setMessage(aiResponse.getHint());
         msg.setIntent(TutoringMessage.Intent.NOT_APPLICABLE);
         msg.setMisconception(aiResponse.getMisconception());
+        if (image != null) {
+            msg.setImageUrl(image.imageUrl());
+            msg.setImageAlt(image.alt());
+            msg.setImageAttributionUrl(image.attributionUrl());
+        }
         messageRepository.save(msg);
+    }
+
+    /**
+     * Resolves AiTutorResponse#imageQuery (set by the LLM per-turn -- see
+     * hint_verification_system.md's "imageQuery" field) into an actual
+     * image via ImageLookupService. Returns null whenever the LLM didn't
+     * ask for one, or when a lookup was attempted but nothing usable came
+     * back -- ImageLookupService itself already swallows every failure, so
+     * this never affects whether the turn's text hint gets sent.
+     */
+    private ImageLookupService.ImageResult attachVisualAid(String imageQuery) {
+        if (imageQuery == null || imageQuery.isBlank()) {
+            return null;
+        }
+        return imageLookupService.find(imageQuery);
+    }
+
+    private void applyImage(TutoringTurnResponse response, ImageLookupService.ImageResult image) {
+        if (image == null) return;
+        response.setImageUrl(image.imageUrl());
+        response.setImageAlt(image.alt());
+        response.setImageAttributionUrl(image.attributionUrl());
     }
 
     private TutoringTurnResponse toResponse(TutoringSession session, String aiMessage,
